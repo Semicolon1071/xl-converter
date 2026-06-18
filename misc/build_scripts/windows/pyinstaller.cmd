@@ -2,8 +2,7 @@
 setlocal EnableExtensions
 
 set "RUN_DIR=%CD%"
-set "PYINSTALLER_TAG=v6.11.1"
-if not defined TARGET_ENV set "TARGET_ENV=%RUN_DIR%\env_build"
+if not defined PYINSTALLER_TAG set "PYINSTALLER_TAG=v6.11.1"
 set "TEMP_DIR=%TEMP%\pyinstaller_%RANDOM%%RANDOM%"
 set "PYINSTALLER_DIR=%TEMP_DIR%\pyinstaller"
 
@@ -17,9 +16,8 @@ where git >nul 2>&1 || (
     exit /b 1
 )
 
-if not exist "%TARGET_ENV%\Scripts\python.exe" (
-    echo Python virtual environment not found at: %TARGET_ENV% 1>&2
-    echo Create one with: "python -m venv env_build" or set the TARGET_ENV variable. 1>&2
+where uv >nul 2>&1 || (
+    echo uv was not found in PATH 1>&2
     exit /b 1
 )
 
@@ -53,11 +51,11 @@ git clone -b "%PYINSTALLER_TAG%" --depth 1 https://github.com/pyinstaller/pyinst
 if errorlevel 1 goto cleanup_fail
 
 cd /d "%PYINSTALLER_DIR%\bootloader" || goto cleanup_fail
-"%TARGET_ENV%\Scripts\python.exe" waf all
+uv run --project "%RUN_DIR%" python waf all
 if errorlevel 1 goto cleanup_fail
 
 cd /d "%PYINSTALLER_DIR%" || goto cleanup_fail
-"%TARGET_ENV%\Scripts\python.exe" -m pip install .
+uv pip install --project "%RUN_DIR%" .
 if errorlevel 1 goto cleanup_fail
 
 cd /d "%RUN_DIR%"

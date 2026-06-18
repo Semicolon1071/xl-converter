@@ -12,7 +12,6 @@ import plistlib
 import tempfile
 import errno
 
-import PyInstaller.__main__
 import requests
 
 from data.constants import VERSION
@@ -338,6 +337,15 @@ class Builder():
     def _buildBinaries(self):
         print("[Building] Generating binaries")
         makedirs(self.dst_dir)
+        try:
+            import PyInstaller.__main__
+        except ModuleNotFoundError as e:
+            if e.name == "PyInstaller":
+                raise Exception(
+                    "PyInstaller is not installed. Follow the build setup instructions to "
+                    "build and install the PyInstaller bootloader first."
+                ) from e
+            raise
         PyInstaller.__main__.run([
             "--log-level=ERROR",
             "--workpath=./_pyinstaller",

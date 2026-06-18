@@ -4,8 +4,6 @@ FROM ubuntu:22.04
 ARG RUN_TESTS=True
 
 ENV DEBIAN_FRONTEND=noninteractive
-ENV PYENV_ROOT="/root/.pyenv"
-ENV PATH="$PYENV_ROOT/bin:$PYENV_ROOT/shims:$PATH"
 
 COPY ./misc/build_scripts/linux/sources.list /etc/apt/sources.list
 RUN apt update && apt install -y \
@@ -50,10 +48,10 @@ RUN apt update && apt install -y \
     xdg-desktop-portal-gtk \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python
-RUN curl -fsSL https://pyenv.run | bash
-RUN pyenv install 3.13 && \
-    pyenv global 3.13
+# Install uv and Python
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh && \
+    /root/.local/bin/uv python install 3.13
+ENV PATH="/root/.local/bin:$PATH"
 
 # Copy project files
 WORKDIR /build
@@ -64,22 +62,19 @@ COPY ui /build/ui
 COPY bin /build/bin
 COPY misc /build/misc
 COPY tests /build/tests
-COPY LICENSE* main.py requirements* test.py test_convert.py build.py /build/
+COPY pyproject.toml uv.lock /build/
+COPY LICENSE* main.py test.py test_convert.py build.py /build/
 RUN find /build/ -type d -name "__pycache__" -exec rm -rf {} +
 
 # Run unit tests
 RUN if [ "${RUN_TESTS}" = "True" ]; then \
-        python -m venv /build/env_dev && \
-        . /build/env_dev/bin/activate && \
-        pip install -r /build/requirements.txt -r /build/requirements_test.txt && \
-        xvfb-run -a python test.py && \
-        xvfb-run -a python test_convert.py; \
+        uv sync --group dev && \
+        xvfb-run -a uv run python test.py && \
+        xvfb-run -a uv run python test_convert.py; \
     fi
 
 # Setup virtual environment
-RUN python -m venv /build/env_build && \
-    . /build/env_build/bin/activate && \
-    pip install -r /build/requirements.txt
+RUN uv sync --no-dev
 
 # Setup PyInstaller
 RUN cd /build && \
@@ -87,12 +82,10 @@ RUN cd /build && \
 
 # Build
 RUN mkdir -p /export
-RUN . /build/env_build/bin/activate && \
-    xvfb-run -a python build.py -b sh -u && \
+RUN xvfb-run -a uv run python build.py -b sh -u && \
     cp /build/dist/*.7z /export && \
     mv /build/dist/*.json /export
-RUN . /build/env_build/bin/activate && \
-    xvfb-run -a python build.py -b appimage-skip-packing && \
+RUN xvfb-run -a uv run python build.py -b appimage-skip-packing && \
     ./misc/appimagetool --appimage-extract && \
     BUILD_NAME=$(cat /build/dist/build_name.txt) && \
     ./squashfs-root/AppRun ./dist/AppDir ./dist/${BUILD_NAME} && \

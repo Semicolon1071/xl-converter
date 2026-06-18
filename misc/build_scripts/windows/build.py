@@ -16,13 +16,11 @@ import os
 import platform
 import stat
 
-PYTHON_PATH = Path().home() / 'AppData' / 'Local' / 'Programs' / 'Python' / 'Python313' / 'python.exe'
 INNOSETUP_PATH = Path('C:/Program Files (x86)/Inno Setup 6/ISCC.exe')
 SEVENZIP_PATH = Path('C:/Program Files/7-Zip/7z.exe')     # Used by the other build.py
+PYINSTALLER_TAG = 'v6.11.1'
 RUN_DIR = Path.cwd()
-ENV_DEV = RUN_DIR / 'env_dev'
-ENV_BUILD = RUN_DIR / 'env_build'
-SUPPORTED_PYTHON_3_MINOR_VER = (12, 13)
+VENV_DIR = RUN_DIR / '.venv'
 
 logging.basicConfig(level=logging.INFO, format='[%(levelname)s] %(message)s')
 logger = logging.getLogger(__name__)
@@ -37,9 +35,13 @@ def check_tools(*tools: str) -> None:
         if shutil.which(tool) is None:
             raise Exception(f'{tool} was not found in PATH')
 
-def run(cmd: list[str], cwd: str | Path | None = None) -> subprocess.CompletedProcess:
+def run(
+    cmd: list[str],
+    cwd: str | Path | None = None,
+    env: dict[str, str] | None = None,
+) -> subprocess.CompletedProcess:
     try:
-        return subprocess.run(cmd, cwd=cwd, check=True, stderr=subprocess.PIPE)
+        return subprocess.run(cmd, cwd=cwd, env=env, check=True, stderr=subprocess.PIPE)
     except subprocess.CalledProcessError as e:
         logger.error(f"Command failed\n\t{cmd}\n\tstderr: {e.stderr}")
         raise
@@ -88,28 +90,25 @@ def check_environ() -> None:
     if any(not os.path.isdir(d) for d in ('core', 'data', 'misc', 'ui')):
         raise Exception('Run this script from project\'s root directory.')
 
-def check_python_version(python_path: Path | str, compatible_minor_ver: tuple[int]) -> None:
-    p = subprocess.run(
-        [ str(python_path), '--version' ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    ver = p.stdout.strip().split()[1]
-    major, minor, _ = ver.split('.', 2)
-    if int(major) != 3 or int(minor) not in compatible_minor_ver:
-        supported_py_ver = ', '.join(f'3.{v}' for v in compatible_minor_ver)
-        raise Exception(f'Incompatible Python version. Supported versions: {supported_py_ver}')
+def uv_sync(groups: list[str] | None = None, no_dev: bool = False) -> None:
+    cmd = ['uv', 'sync']
+    if no_dev:
+        cmd.append('--no-dev')
+    if groups:
+        for group in groups:
+            cmd.extend(['--group', group])
+    run(cmd, cwd=RUN_DIR)
 
-def create_venv(python_path: Path | str, target: Path | str) -> None:
-    run([str(python_path), '-m', 'venv', str(target)])
+def uv_run(*args: str, cwd: str | Path | None = None) -> subprocess.CompletedProcess:
+    return run(['uv', 'run', '--project', str(RUN_DIR), *args], cwd=cwd or RUN_DIR)
 
-def pip_install(python_path: Path | str, *requirements_files: Path | str) -> None:
-    run([str(python_path), '-m', 'pip', 'install', '--upgrade', 'pip'])
-    req_args = []
-    for req_file in requirements_files:
-        req_args.extend(['-r', str(req_file)])
-    run([str(python_path), '-m', 'pip', 'install'] + req_args)
+def pyinstaller_available() -> bool:
+    return subprocess.run(
+        ['uv', 'run', '--project', str(RUN_DIR), 'python', '-c', 'import PyInstaller'],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        cwd=RUN_DIR,
+    ).returncode == 0
 
 def build_cli(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description='Windows build orchestrator')
@@ -124,14 +123,14 @@ def build_cli(argv: list[str] | None = None) -> argparse.Namespace:
         help='Delete old environments.'
     )
     parser.add_argument(
-        '--python-path',
-        default=PYTHON_PATH,
-        help="Path to MSVC-built python.exe."
-    )
-    parser.add_argument(
         '--inno-path',
         default=INNOSETUP_PATH,
         help='Path to Inno Setup compiler (ISCC.exe).'
+    )
+    parser.add_argument(
+        '--pyinstaller-tag',
+        default=PYINSTALLER_TAG,
+        help='PyInstaller git tag.'
     )
     return parser.parse_args(argv)
 
@@ -140,47 +139,37 @@ def main() -> None:
     args = build_cli()
 
     # Prepare EXEs
-    py_exe = Path(args.python_path)
     inno_exe = Path(args.inno_path)
 
     check_environ()
-    check_exists(py_exe, 'Python interpreter')
-    check_python_version(py_exe, SUPPORTED_PYTHON_3_MINOR_VER)
     check_exists(inno_exe, 'Inno Setup (ISCC.exe)')
-    check_tools('git')
+    check_tools('git', 'uv')
     check_exists(SEVENZIP_PATH, '7zip')
     check_msvc_installed()
 
     # Clean
-    if args.force_clean:
-        for d in (ENV_DEV, ENV_BUILD):
-            if d.exists():
-                rmtree(d)
+    if args.force_clean and VENV_DIR.exists():
+        rmtree(VENV_DIR)
 
     # Run tests
     if not args.skip_tests:
-        if not ENV_DEV.exists():
-            create_venv(py_exe, ENV_DEV)
-        dev_py = ENV_DEV / 'Scripts' / 'python.exe'
-        pip_install(dev_py, Path('requirements.txt'), Path('requirements_test.txt'))
-        run([str(dev_py), str(RUN_DIR / 'test.py')])
-        run([str(dev_py), str(RUN_DIR / 'test_convert.py')])
+        uv_sync(['dev'])
+        uv_run('python', str(RUN_DIR / 'test.py'))
+        uv_run('python', str(RUN_DIR / 'test_convert.py'))
 
-    # Create build environment
-    if not ENV_BUILD.exists():
-        create_venv(py_exe, ENV_BUILD)
-    build_py = ENV_BUILD / 'Scripts' / 'python.exe'
-    pip_install(build_py, Path('requirements.txt'))
-    if subprocess.run(     # PyInstaller not installed
-        [str(build_py), '-m', 'pip', 'show', 'pyinstaller'],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    ).returncode != 0:
-        # Build bootloader
+    # Setup build environment
+    uv_sync(no_dev=True)
+
+    # Setup PyInstaller if not already installed
+    if not pyinstaller_available():
+        env = os.environ.copy()
+        env['PYINSTALLER_TAG'] = args.pyinstaller_tag
         run([
             'cmd', '/c', 'call',
-            Path('misc/build_scripts/windows/pyinstaller.cmd')
-        ], cwd=RUN_DIR)
+            str(RUN_DIR / 'misc' / 'build_scripts' / 'windows' / 'pyinstaller.cmd')
+        ], cwd=RUN_DIR, env=env)
+        if not pyinstaller_available():
+            raise Exception('PyInstaller installation did not register in the project environment.')
 
     # Build
     with tempfile.TemporaryDirectory() as tmp_dir:
@@ -189,12 +178,12 @@ def main() -> None:
         dist_dir = RUN_DIR / 'dist'
 
         # Portable
-        run([str(build_py), str(RUN_DIR / 'build.py'), '-b', 'portable'], cwd=RUN_DIR)
+        uv_run('python', str(RUN_DIR / 'build.py'), '-b', 'portable')
         for f in dist_dir.glob('*.7z'):
             shutil.move(str(f), str(export_dir))
 
         # InnoSetup
-        run([str(build_py), str(RUN_DIR / 'build.py'), '-b', 'innosetup', '-u'], cwd=RUN_DIR)
+        uv_run('python', str(RUN_DIR / 'build.py'), '-b', 'innosetup', '-u')
         run([str(inno_exe), 'install.iss'], cwd=dist_dir)
         for f in (dist_dir / 'Output').glob('*.exe'):
             shutil.move(str(f), str(export_dir))
