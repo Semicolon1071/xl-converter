@@ -1,0 +1,25 @@
+[project]
+name = "xl-converter"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.13"
+
+dependencies = [
+    "pyside6==6.8.2.1",
+    "requests~=2.32.3",
+    "send2trash==1.8.3",
+]
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.39.6",
+    "coverage==7.4.4",
+    "pillow==11.0.0",
+    "pytest==8.3.4",
+    "pytest-cov==5.0.0",
+    "pytest-mock==3.14.0",
+    "pytest-qt==4.4.0",
+    "requests-mock==1.12.1",
+    "ruff>=0.15.16",
+]

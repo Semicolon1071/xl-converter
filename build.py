@@ -9,7 +9,6 @@ from pathlib import Path
 import re
 import glob
 
-import PyInstaller.__main__
 import requests
 
 from data.constants import VERSION
@@ -97,9 +96,9 @@ def blake2(path):
 class Downloader():
     """Downloads dependencies."""
     def __init__(self):
-        self.appimagetool_url = "https://github.com/AppImage/AppImageKit/releases/download/13/appimagetool-x86_64.AppImage"
+        self.appimagetool_url = "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
         self.appimagetool_dst = "misc/appimagetool"
-        self.appimagetool_blake2 = "83db0c2644d992045f974592099fdbf69c690f20d8440e773bfb76fff199d4abf9a3b19a72279e63b9aa37ef46b201ced2a106138c0404e2a03de2f7b390c4a5"
+        self.appimagetool_blake2 = "5294865ccf657a127204eeae6eebb66fcdfb08d39c4f80284ff1f2ae5ad20f216073b56fd59fa86b3d4ef2754ed6f17c09ed1621d0f6ddabbdd2176fcbb34646"
 
     def download(self, url, dst, checksum = None):
         dst = Path(dst)
@@ -310,6 +309,15 @@ class Builder():
     def _buildBinaries(self):
         print("[Building] Generating binaries")
         makedirs(self.dst_dir)
+        try:
+            import PyInstaller.__main__
+        except ModuleNotFoundError as e:
+            if e.name == "PyInstaller":
+                raise Exception(
+                    "PyInstaller is not installed. Follow the build setup instructions to "
+                    "build and install the PyInstaller bootloader first."
+                ) from e
+            raise
         PyInstaller.__main__.run([
             "--log-level=ERROR",
             "--workpath=./_pyinstaller",

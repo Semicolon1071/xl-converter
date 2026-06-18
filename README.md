@@ -42,13 +42,54 @@ Scale down images to resolution, percent, shortest (and longest) side, and megap
 > [!NOTE]
 > The recommended way of using XL Converter is through the [official binary releases](https://codepoems.eu/xl-converter). The building process is time-consuming.
 
+### Prerequisites
+
+- [uv](https://docs.astral.sh/uv/getting-started/installation/) (Python package manager)
+- [git](https://git-scm.com/)
+
+### Local Development Setup
+
+Clone the repo:
+
+```bash
+git clone -b stable --depth 1 https://github.com/JacobDev1/xl-converter.git
+cd xl-converter
+```
+
+Run the application:
+
+```bash
+uv run python main.py
+```
+
+That's it! `uv run` automatically creates and manages the virtual environment for you.
+
+**Optional:** If you're using an IDE, you may want to set up the Python interpreter path explicitly:
+
+```bash
+uv sync --group dev
+```
+
+Then configure your editor to use the Python at `.venv/bin/python` (or `.venv\Scripts\python` on Windows).
+
+Useful Makefile entry points:
+
+```bash
+make help
+make setup-dev
+make test
+make test-convert
+```
+
 ### Windows 10
 
-Prerequisites:
+Additional prerequisites:
+
 - [Python 3.13](https://python.org/downloads/) (check `Add python.exe to PATH`)
-- [git](https://git-scm.com/)
 - [MSYS2](https://msys2.org/)
 - Visual Studio 2022 (with Windows 10 or 11 SDK)
+- [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+- [7-Zip](https://www.7-zip.org/) installed at `C:\Program Files\7-Zip\7z.exe`
 - Latest [vc_redist](https://aka.ms/vs/17/release/vc_redist.x64.exe)
 
 Launch MSYS2 MINGW64 and run:
@@ -86,14 +127,8 @@ Relaunch MSYS2 MINGW64 again.
 > [!IMPORTANT]
 > If you installed or upgraded any package, restart the MSYS2 environment. Otherwise, building will start failing for random reasons.
 
-Clone the repo:
+Run each build target individually; each has additional requirements:
 
-```bash
-git clone -b stable --depth 1 https://github.com/JacobDev1/xl-converter.git
-cd xl-converter
-```
-
-Run each target individually; each has additional requirements:
 - `make libjpeg-turbo`
 - `make libavif`
 - `make imagemagick`
@@ -101,57 +136,27 @@ Run each target individually; each has additional requirements:
 - `make oxipng`
 - `make exiftool`
 
-Launch CMD, enter the project's directory, and setup a virtual environment:
+After building dependencies, follow the [Local Development Setup](#local-development-setup) above.
+
+For final Windows bundles, open native CMD (not MSYS2), enter the project directory, and run the Windows build orchestrator:
 
 ```cmd
-cd C:\msys64\home\user\xl-converter
-python -m venv env_build
-env_build\Scripts\activate
-pip install -r requirements.txt
+python misc\build_scripts\windows\build.py
 ```
 
-Run the application:
-
-```cmd
-python main.py
-```
-
-#### Building
-
-Launch CMD, and setup PyInstaller:
-
-```cmd
-cd C:\msys64\home\user\xl-converter
-env_build\Scripts\activate
-%comspec% /k "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
-git clone -b v6.11.1 --depth 1 https://github.com/pyinstaller/pyinstaller.git misc\pyinstaller
-cd misc\pyinstaller\bootloader
-python waf all
-cd ..
-pip install .
-cd ..\..
-env_build\Scripts\activate
-```
-
-The last line reloads the environment to avoid the `ModuleNotFoundError`.
-
-Bundle:
-
-```cmd
-python build.py
-```
+The script runs tests, syncs the uv environment, builds and installs the PyInstaller bootloader, and exports the portable archive and Inno Setup installer to `dist/`. Use `--skip-tests` to skip tests or `--force-clean` to rebuild the local `.venv` and PyInstaller checkout.
 
 ### Linux (Ubuntu-based)
 
-Prerequisites:
-- Docker (set up to run without root)
-- [pyenv](https://github.com/pyenv/pyenv) ([add to shell](https://github.com/pyenv/pyenv?tab=readme-ov-file#set-up-your-shell-environment-for-pyenv))
+Additional prerequisites:
+
+- Docker or Podman (set up to run without root). The Makefile auto-detects Docker first, then Podman. Set `CONTAINER_RUNTIME=docker` or `CONTAINER_RUNTIME=podman` to override.
 
 Install packages:
 
 ```bash
 sudo apt update
-sudo apt install git make curl fuse p7zip-full
+sudo apt install git make curl
 ```
 
 Install [xcb QPA](https://doc.qt.io/qt-6/linux-requirements.html) dependencies:
@@ -160,78 +165,37 @@ Install [xcb QPA](https://doc.qt.io/qt-6/linux-requirements.html) dependencies:
 sudo apt install '^libxcb.*-dev' libfontconfig1-dev libfreetype6-dev libx11-dev libx11-xcb-dev libxext-dev libxfixes-dev libglu1-mesa-dev libxrender-dev libxi-dev libxkbcommon-dev libxkbcommon-x11-dev
 ```
 
-Install Python build dependencies:
-
-```bash
-sudo apt install wget build-essential libreadline-dev libncursesw5-dev libssl-dev libsqlite3-dev tk-dev libgdbm-dev libc6-dev libbz2-dev libffi-dev zlib1g-dev liblzma-dev
-```
-
-Compile and setup Python `3.13`:
-
-```bash
-pyenv install 3.13
-pyenv global 3.13
-```
-
-Clone and set up the repo:
-
-```bash
-git clone -b stable --depth 1 https://github.com/JacobDev1/xl-converter.git
-cd xl-converter
-```
-
 Compile dependencies:
 
 ```bash
 make deps
 ```
 
-Setup a virtual environment:
+To force a specific container runtime:
 
 ```bash
-python -m venv env_build
-source env_build/bin/activate
-pip install -r requirements.txt
+make deps CONTAINER_RUNTIME=podman
 ```
 
-Run the program:
+After building dependencies, follow the [Local Development Setup](#local-development-setup) above.
+
+For final Linux bundles, use the containerized build:
 
 ```bash
-python main.py
+make build-linux
 ```
 
-#### Building
-
-Setup PyInstaller:
-
-```bash
-source env_build/bin/activate
-git clone -b v6.11.1 --depth 1 https://github.com/pyinstaller/pyinstaller.git misc/pyinstaller
-cd misc/pyinstaller/bootloader
-python waf all --gcc
-cd ..
-pip install .
-cd ../..
-source env_build/bin/activate
-```
-
-The last line reloads the environment to avoid the `ModuleNotFoundError` error.
-
-Build:
-
-```bash
-python build.py
-```
+This runs the build in a container, builds and installs the PyInstaller bootloader, runs the test suites, and exports the `.7z`, `.AppImage`, and `version.json` artifacts to `dist/`.
 
 ### macOS
 
 > [!NOTE]
 > The native macOS support is experimental. Use Wine instead.
 
-Prerequisites:
+Additional prerequisites:
+
 - [MacPorts](https://macports.org/)
 - [Rust](https://www.rust-lang.org/)
-- [Python 3.13 Universal2 build](https://www.python.org/downloads/macos/)
 
 Add the following line to `/opt/local/etc/macports/macports.conf`:
 
@@ -245,45 +209,29 @@ Install dependencies:
 sudo port -s install nasm cmake git wget gtest coreutils ninja gmake gsed pkgconfig +universal llvm-17 clang-17 giflib5 +universal libjpeg-turbo +universal libpng +universal zlib +universal brotli +universal webp +universal libiconv +universal libomp +universal imath +universal glib2 +universal gettext +universal openjpeg +universal lcms2 +universal fontconfig +universal freetype +universal libjxl +universal libheif +universal liblqr +universal tiff +universal libtool +universal
 ```
 
-Run each target individually:
+Run each build target individually:
+
 - `make libjpeg-turbo`
 - `make libjxl`
 - `make libavif`
 - `make oxipng`
 - `make imagemagick`
 
-Create and activate a virtual environment:
+After building dependencies, follow the [Local Development Setup](#local-development-setup) above. A complete macOS Makefile bundle orchestrator is not present in this tree, so treat native macOS bundling as experimental.
+
+For experimental manual packaging, clone PyInstaller, compile the bootloader, install it into the project environment, and run `build.py` on macOS:
 
 ```bash
-python -m venv env_build
-source env_build/bin/activate
-pip install -r requirements.txt
-```
-
-Run the application:
-
-```bash
-python main.py
-```
-
-Bundling support is limited. The exported bundle will not work on another machine!
-
-Clone PyInstaller, recompile the bootloader, and install:
-
-```bash
+uv sync --no-dev
 git clone -b v6.11.1 --depth 1 https://github.com/pyinstaller/pyinstaller.git misc/pyinstaller
 cd misc/pyinstaller/bootloader
-python waf all --clang
-cd ..
-pip install .
-cd ../..
+uv run --project ../../.. python waf all --clang
+cd ../../..
+uv pip install --project . misc/pyinstaller
+uv run python build.py
 ```
 
-Bundle:
-
-```bash
-python build.py
-```
+The exported bundle is for testing and is not expected to work on another machine.
 
 ## Info
 
@@ -292,23 +240,21 @@ python build.py
 
 ## Testing
 
-[Setup repo](#building-from-source).
-
-Create a test environment.
-
-```bash
-python -m venv env_dev
-source env_dev/bin/activate
-pip install -r requirements.txt -r requirements_test.txt
-```
-
 ### Unit Tests
 
-```cmd
-python test.py
+```bash
+make test
 ```
 
-You can control which tests to run. Run `python test.py --help` to learn more.
+You can control which tests to run. Run `uv run python test.py --help` to learn more.
+
+Additional pytest targets:
+
+```bash
+make test-no-cache
+make test-slowest
+make coverage
+```
 
 ### Functional Tests
 
@@ -321,10 +267,16 @@ sudo apt install xvfb
 make test-convert
 ```
 
+Run a single functional test with:
+
+```bash
+make test-convert name=<test>
+```
+
 #### Windows
 
 ```bash
-python test_convert.py
+uv run python test_convert.py
 ```
 
 ## Contributing

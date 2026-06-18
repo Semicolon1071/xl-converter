@@ -1,11 +1,9 @@
 SHELL               := bash
 PYTHON              := python
-ENV_BUILD           := ./env_build
-ENV_DEV             := ./env_dev
-REQUIREMENTS_BUILD  := requirements.txt
-REQUIREMENTS_TEST   := requirements_test.txt
 BIN_DIR             := bin
 SCRIPT_DIR          := misc/build_scripts
+CONTAINER_RUNTIME   ?=
+container_runtime   = $(or $(CONTAINER_RUNTIME),$(shell if command -v docker >/dev/null 2>&1; then printf docker; elif command -v podman >/dev/null 2>&1; then printf podman; fi))
 
 # Detect host OS
 UNAME_S := $(shell uname -s)
@@ -66,21 +64,69 @@ bins_macos_oxipng        :=
 dest_macos_oxipng        := oxipng
 
 # Help
-.PHONY: help
+.PHONY: help usage
 help:
-	@echo "Usage: make <tool> [PLAT=linux|win|macos]"
-	@echo "    tools: $(TOOLS)"
-	@echo "    other: deps build build-all"
+	@echo "Usage: make <target> [PLAT=linux|win|macos] [CONTAINER_RUNTIME=<runtime>]"
+	@echo "Container builds auto-detect Docker first, then Podman."
+	@echo ""
+	@echo "Setup:"
+	@echo "  setup           Install runtime dependencies with uv"
+	@echo "  setup-dev       Install runtime and development dependencies with uv"
+	@echo ""
+	@echo "Dependency tools:"
+	@echo "  deps            Build all platform dependency tools"
+	@echo "  $(TOOLS)"
+	@echo "  exiftool        Build ExifTool on Windows"
+	@echo ""
+	@echo "Bundles and archives:"
+	@echo "  build           Build the current platform bundle"
+	@echo "  build-linux     Build Linux .7z and AppImage artifacts in a container"
+	@echo "  build-win       Print native Windows build instructions"
+	@echo "  build-macos     Explain current macOS bundle status"
+	@echo "  build-all       Build dependencies and the current platform bundle"
+	@echo "  src             Create a source archive under dist/"
+	@echo ""
+	@echo "Testing:"
+	@echo "  test            Run the main pytest suite"
+	@echo "  test-convert    Run functional conversion tests"
+	@echo "  test-convert name=<test>  Run one functional conversion test"
+	@echo "  test-no-cache   Run pytest with a cleared cache"
+	@echo "  test-slowest    Show the slowest pytest tests"
+	@echo "  coverage        Generate terminal and HTML coverage reports"
+	@echo ""
+	@echo "Maintenance:"
+	@echo "  clean           Remove local test/build cache directories"
+	@echo "  validate-appstream  Validate AppStream metadata with flatpak-builder-lint"
+	@echo ""
+	@echo "Examples:"
+	@echo "  make setup-dev"
+	@echo "  make test-convert name=test_jpeg_to_png"
+	@echo "  make build-linux CONTAINER_RUNTIME=podman"
 
-# Usage: docker_build <Dockerfile> <src> <dst>
-define docker_build
+usage: help
+
+# Usage: require_container_runtime
+define require_container_runtime
+	$(eval _CONTAINER_RUNTIME := $(container_runtime))
+	@if [ -z "$(_CONTAINER_RUNTIME)" ]; then \
+		echo "Error: this target requires Docker or Podman. Install one, or set CONTAINER_RUNTIME=docker|podman."; \
+		exit 1; \
+	fi
+	@if ! command -v "$(_CONTAINER_RUNTIME)" >/dev/null 2>&1; then \
+		echo "Error: container runtime '$(_CONTAINER_RUNTIME)' was not found. Install Docker or Podman, or set CONTAINER_RUNTIME=docker|podman."; \
+		exit 1; \
+	fi
+endef
+
+# Usage: container_build <Dockerfile> <src> <dst>
+define container_build
 	mkdir -p $(3)
-	docker build -f $(1) --progress=plain --iidfile tmp.txt . && \
+	$(_CONTAINER_RUNTIME) build -f $(1) --progress=plain --iidfile tmp.txt . && \
 	image_id=$$(cat tmp.txt) && \
-	container_id=$$(docker create $${image_id}) && \
-	docker cp $${container_id}:$(2) $(3) && \
-	docker rm $${container_id} && \
-	docker rmi -f $${image_id}
+	container_id=$$($(_CONTAINER_RUNTIME) create $${image_id}) && \
+	$(_CONTAINER_RUNTIME) cp $${container_id}:$(2) $(3) && \
+	$(_CONTAINER_RUNTIME) rm $${container_id} && \
+	$(_CONTAINER_RUNTIME) rmi -f $${image_id}
 	rm tmp.txt
 endef
 
@@ -101,8 +147,9 @@ build: build-$(PLAT)
 
 .PHONY: build-linux
 build-linux:
+	$(call require_container_runtime)
 	rm -rf dist
-	$(call docker_build,$(SCRIPT_DIR)/linux/Dockerfile.build,/export/.,dist)
+	$(call container_build,$(SCRIPT_DIR)/linux/Dockerfile.build,/export/.,dist)
 
 .PHONY: build-win
 build-win:
@@ -111,8 +158,9 @@ build-win:
 
 .PHONY: build-macos
 build-macos:
-	rm -rf dist
-	bash $(SCRIPT_DIR)/macos/build.sh
+	@echo "macOS Makefile bundle orchestration is not available in this tree."
+	@echo "Dependency tool builds and experimental manual packaging are documented in README.md."
+	@exit 1
 
 .PHONY: build-all
 build-all: deps build
@@ -132,9 +180,10 @@ build-%-win:
 
 .PHONY: build-%-linux
 build-%-linux:
+	$(call require_container_runtime)
 	@echo "Building $*"
 	$(call build_cleanup,$*)
-	$(call docker_build,$(SCRIPT_DIR)/linux/Dockerfile.$*,/src/bin/.,$(bin_dir_linux)$(if $(dest_linux_$*),/$(dest_linux_$*),))
+	$(call container_build,$(SCRIPT_DIR)/linux/Dockerfile.$*,/src/bin/.,$(bin_dir_linux)$(if $(dest_linux_$*),/$(dest_linux_$*),))
 
 .PHONY: build-%-macos
 build-%-macos:
@@ -162,7 +211,7 @@ clean:
 src:
 	rm -rf ./dist
 	mkdir -p dist/src
-	
+
 	cp .gitignore .rsync-exclude
 	sed -i '/^\/bin\//d; /^\/misc\//d' .rsync-exclude
 	rsync -a --exclude-from=.rsync-exclude --exclude=.git --exclude=screenshots ./ dist/src/
@@ -171,57 +220,40 @@ src:
 	cd dist && 7z a -t7z -mx1 src_`date +%Y%m%d_%H%M%S`.7z src/
 	rm -rf ./dist/src
 
-.PHONY: venv-build
-venv-build:
-	@if [ -d $(ENV_BUILD) ] ; then \
-		echo "venv-build already exists"; \
-	else \
-		echo "Creating venv-build..."; \
-		$(PYTHON) -m venv $(ENV_BUILD); \
-		$(ENV_BUILD)/bin/python3 -m pip install --upgrade pip; \
-		$(ENV_BUILD)/bin/python3 -m pip install -r $(REQUIREMENTS_BUILD); \
-		echo "venv-build has been created at $(ENV_BUILD)"; \
-	fi
+.PHONY: setup
+setup:
+	uv sync --no-dev
 
-.PHONY: venv-dev
-venv-dev:
-	@if [ -d $(ENV_DEV) ] ; then \
-		echo "venv-dev already exists"; \
-	else \
-		echo "Creating venv-dev..."; \
-		$(PYTHON) -m venv $(ENV_DEV); \
-		$(ENV_DEV)/bin/python3 -m pip install --upgrade pip; \
-		$(ENV_DEV)/bin/python3 -m pip install -r $(REQUIREMENTS_BUILD); \
-		$(ENV_DEV)/bin/python3 -m pip install -r $(REQUIREMENTS_TEST); \
-		echo "venv-build has been created at $(ENV_DEV)"; \
-	fi
+.PHONY: setup-dev
+setup-dev:
+	uv sync --group dev
 
 # Testing
 
 .PHONY: test
 test:
-	$(PYTHON) test.py
+	uv run python test.py
 
 .PHONY: test-slowest
 test-slowest:
-	export PYTHONPATH=$$PYTHONPATH:. && pytest --durations=10 --durations-min=0.02 tests/
+	uv run python -m pytest --durations=10 --durations-min=0.02 tests/
 
 .PHONY: test-no-cache
 test-no-cache:
-	export PYTHONPATH=$$PYTHONPATH:. && pytest --cache-clear tests/
+	uv run python -m pytest --cache-clear tests/
 
 .PHONY: test-convert
 test-convert:
 	@if [ -n "$(name)" ]; then \
-		QT_QPA_PLATFORM=offscreen xvfb-run -a $(PYTHON) -m unittest test_convert.TestMainWindow.$(name); \
+		QT_QPA_PLATFORM=offscreen xvfb-run -a uv run python -m unittest test_convert.TestMainWindow.$(name); \
 	else \
-		QT_QPA_PLATFORM=offscreen xvfb-run -a $(PYTHON) test_convert.py; \
+		QT_QPA_PLATFORM=offscreen xvfb-run -a uv run python test_convert.py; \
 	fi
 
 .PHONY: coverage
 coverage:
-	export PYTHONPATH=$$PYTHONPATH:. && pytest --cov=core --cov=ui --cov=main --cov=data --cov=build --cov-report term-missing tests/
-	coverage html
+	uv run python -m pytest --cov=core --cov=ui --cov=main --cov=data --cov=build --cov-report term-missing tests/
+	uv run coverage html
 
 .PHONY: validate-appstream
 validate-appstream:
